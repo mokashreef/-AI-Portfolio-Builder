@@ -103,16 +103,39 @@ class Security {
      * Sanitize custom user HTML safely (strips script, iframe, onload, etc.)
      */
     public static function sanitizeHtml(string $html): string {
-        // Strip out script, iframe, object, embed, applet, meta, base tags completely
-        $html = preg_replace('#</?\s*(script|iframe|object|embed|applet|meta|base)[^>]*>#is', '', $html);
-        $html = preg_replace('#<script(.*?)>(.*?)</script>#is', '', $html);
-        $html = preg_replace('#<iframe(.*?)>(.*?)</iframe>#is', '', $html);
+        // Remove dangerous elements together with their contents first.
+        // (Stripping only the tags would leave e.g. script source behind as
+        // visible text, and the paired-tag patterns below could never match.)
+        $html = preg_replace('#<(script|iframe|object|applet|style|title|textarea)\b[^>]*>.*?</\1\s*>#is', '', $html);
+        // Strip any remaining stray dangerous tags (incl. void elements).
+        $html = preg_replace('#</?\s*(script|iframe|object|embed|applet|meta|base|link|style|title|textarea)[^>]*>#is', '', $html);
         // Strip all inline event handlers (onload, onerror, onclick, etc.)
         $html = preg_replace('#\s*on[a-zA-Z]+\s*=\s*(".*?"|\'.*?\'|[^\s>]+)#is', '', $html);
-        // Strip dangerous URI schemes
-        $html = preg_replace('#javascript\s*:#is', '', $html);
-        $html = preg_replace('#data\s*:\s*text/html#is', '', $html);
-        $html = preg_replace('#vbscript\s*:#is', '', $html);
+        // Neutralize dangerous URI schemes in URL attributes. Browsers
+        // entity-decode attribute values and ignore tabs/newlines inside
+        // the scheme, so "&#106;avascript:" or "jav&#x09;ascript:" must be
+        // judged after decoding, not by matching the raw text.
+        $html = preg_replace_callback(
+            '#\b(href|src|action|formaction|xlink:href)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#is',
+            static function (array $m): string {
+                $raw = $m[2];
+                $quoted = strlen($raw) >= 2 && ($raw[0] === '"' || $raw[0] === "'");
+                $value = $quoted ? substr($raw, 1, -1) : $raw;
+                $decoded = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                // Browsers strip ASCII whitespace/control chars in URLs.
+                $probe = strtolower(preg_replace('/[\x00-\x20\x7F]/', '', $decoded));
+                if (
+                    str_starts_with($probe, 'javascript:')
+                    || str_starts_with($probe, 'vbscript:')
+                    || str_starts_with($probe, 'data:text/html')
+                ) {
+                    $quote = $quoted ? $raw[0] : '"';
+                    return $m[1] . '=' . $quote . '#' . $quote;
+                }
+                return $m[0];
+            },
+            $html
+        );
         return $html;
     }
 }
