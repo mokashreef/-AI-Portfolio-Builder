@@ -135,10 +135,15 @@ class I18n {
         }
 
         // 4. Parameter substitution (:param)
+        // Single pass via strtr: longest placeholder wins (so :name does not
+        // corrupt :name_full) and substituted values are never re-scanned
+        // (so a value containing ":other" stays literal).
         if (!empty($params)) {
+            $replacements = [];
             foreach ($params as $k => $v) {
-                $translation = str_replace(':' . $k, (string)$v, $translation);
+                $replacements[':' . $k] = (string)$v;
             }
+            $translation = strtr($translation, $replacements);
         }
 
         return $translation;
@@ -184,10 +189,14 @@ window.__t = function(key, params, defaultVal) {
     var t = window.__CF_TRANSLATIONS;
     var str = (t && t[key] !== undefined) ? t[key] : ((t && t[key.replace(/\./g, '_')]) !== undefined ? t[key.replace(/\./g, '_')] : ((t && t[key.replace(/_/g, '.')]) !== undefined ? t[key.replace(/_/g, '.')] : defaultVal));
     if (params) {
-        for (var k in params) {
-            if (Object.prototype.hasOwnProperty.call(params, k)) {
-                str = str.replace(new RegExp(':' + k, 'g'), params[k]);
-            }
+        // Single pass, longest placeholder first: :name must not corrupt
+        // :name_full, and substituted values are never re-scanned.
+        var keys = Object.keys(params).sort(function(a, b) { return b.length - a.length; });
+        if (keys.length) {
+            var pattern = new RegExp(':(' + keys.map(function(k) {
+                return k.replace(/[.*+?^$()|[\]{}]/g, '\\$&');
+            }).join('|') + ')', 'g');
+            str = str.replace(pattern, function(match, k) { return params[k]; });
         }
     }
     return str;
